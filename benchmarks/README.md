@@ -90,7 +90,7 @@ Consequences:
   gate will effectively never fire. This affects *gating*, not just recovery — see
   the crate's Known Limitations.
 - A naive `lower_temperature` recovery feature would therefore *look* successful on
-  every dashboard (confidence histograms, token-savings) while barely moving answer
+  every dashboard (confidence histograms, withheld-frame counts) while barely moving answer
   quality. The candidate honest strategy — rerouting to a stronger model — is tested
   next, and it doesn't hold up cleanly either.
 

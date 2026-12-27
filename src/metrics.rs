@@ -11,7 +11,7 @@ pub static REQUESTS_TOTAL: LazyLock<Counter> = LazyLock::new(|| {
 });
 
 pub static DECISIONS_TOTAL: LazyLock<CounterVec> = LazyLock::new(|| {
-    let opts = Opts::new("raggate_decisions_total", "ANSWER / ABSTAIN / ESCALATE counts");
+    let opts = Opts::new("raggate_decisions_total", "Terminal gate outcomes; ANSWER requires sufficient nondegenerate logprob evidence");
     let counter = CounterVec::new(opts, &["decision"]).unwrap();
     REGISTRY.register(Box::new(counter.clone())).unwrap();
     counter
@@ -26,7 +26,7 @@ pub static CONFIDENCE_SCORE: LazyLock<Histogram> = LazyLock::new(|| {
         -5.0, -3.0, -2.0, -1.5, -1.2, -1.0, -0.8, -0.6, -0.5, -0.4, -0.3, -0.2, -0.1, 0.0,
     ];
     let histogram = Histogram::with_opts(
-        prometheus::HistogramOpts::new("raggate_confidence_score", "Distribution of confidence scores")
+        prometheus::HistogramOpts::new("raggate_confidence_score", "Distribution of confidence scores for ANSWER / ABSTAIN / ESCALATE only")
             .buckets(buckets),
     ).unwrap();
     REGISTRY.register(Box::new(histogram.clone())).unwrap();
@@ -41,18 +41,36 @@ pub static TOKENS_EVALUATED: LazyLock<Histogram> = LazyLock::new(|| {
         1.0, 2.0, 4.0, 8.0, 16.0, 32.0, 64.0, 128.0, 256.0, 512.0, 1024.0,
     ];
     let histogram = Histogram::with_opts(
-        prometheus::HistogramOpts::new("raggate_tokens_evaluated", "Tokens evaluated before decision")
+        prometheus::HistogramOpts::new("raggate_tokens_evaluated", "Logprob tokens evaluated for ANSWER / ABSTAIN / ESCALATE only")
             .buckets(buckets),
     ).unwrap();
     REGISTRY.register(Box::new(histogram.clone())).unwrap();
     histogram
 });
 
+/// Deprecated compatibility alias; this measured buffered frames, never provider tokens.
+#[deprecated(note = "use WITHHELD_FRAMES_TOTAL; this counter never measured provider token savings")]
 pub static TOKEN_SAVINGS_TOTAL: LazyLock<Counter> = LazyLock::new(|| {
-    let counter = Counter::new("raggate_token_savings_total", "Tokens saved by early stream termination").unwrap();
+    let counter = Counter::new("raggate_token_savings_total", "DEPRECATED: processed upstream frames withheld, not provider tokens saved; use raggate_withheld_frames_total").unwrap();
     REGISTRY.register(Box::new(counter.clone())).unwrap();
     counter
 });
+
+pub static WITHHELD_FRAMES_TOTAL: LazyLock<Counter> = LazyLock::new(|| {
+    let counter = Counter::new(
+        "raggate_withheld_frames_total",
+        "Processed upstream frames withheld on ABSTAIN / ESCALATE (buffer plus triggering frame); not provider tokens saved",
+    ).unwrap();
+    REGISTRY.register(Box::new(counter.clone())).unwrap();
+    counter
+});
+
+pub(crate) fn record_withheld_frames(count: usize) {
+    WITHHELD_FRAMES_TOTAL.inc_by(count as f64);
+    // Preserve the old series for dashboard migration without implying savings.
+    #[allow(deprecated)]
+    TOKEN_SAVINGS_TOTAL.inc_by(count as f64);
+}
 
 pub static DEGENERATE_SIGNAL_TOTAL: LazyLock<Counter> = LazyLock::new(|| {
     let counter = Counter::new(
@@ -67,7 +85,7 @@ pub static DEGENERATE_SIGNAL_TOTAL: LazyLock<Counter> = LazyLock::new(|| {
 pub static NO_LOGPROB_SIGNAL_TOTAL: LazyLock<Counter> = LazyLock::new(|| {
     let counter = Counter::new(
         "raggate_no_logprob_signal_total",
-        "Streams that completed with zero logprob-bearing frames despite logprobs being requested — the upstream never emitted the field at all (silently unsupported model/provider), distinct from the degenerate near-zero case; gating was inert for the whole stream",
+        "Completed streams with a parseable JSON payload and no observed logprobs despite requesting them; distinct from degenerate signal and HTTP errors",
     )
     .unwrap();
     REGISTRY.register(Box::new(counter.clone())).unwrap();
@@ -76,7 +94,7 @@ pub static NO_LOGPROB_SIGNAL_TOTAL: LazyLock<Counter> = LazyLock::new(|| {
 
 pub static PROXY_LATENCY_MS: LazyLock<Histogram> = LazyLock::new(|| {
     let histogram = Histogram::with_opts(
-        prometheus::HistogramOpts::new("raggate_proxy_latency_ms", "Added latency vs. direct API call")
+        prometheus::HistogramOpts::new("raggate_proxy_latency_ms", "Request to upstream response headers (includes upstream network time)")
     ).unwrap();
     REGISTRY.register(Box::new(histogram.clone())).unwrap();
     histogram
