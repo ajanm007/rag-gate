@@ -1,7 +1,7 @@
 use crate::evaluator::{ConfidenceEvaluator, Decision};
 use crate::metrics::{
     CONFIDENCE_SCORE, DECISIONS_TOTAL, DEGENERATE_SIGNAL_TOTAL, NO_LOGPROB_SIGNAL_TOTAL,
-    TOKENS_EVALUATED, TOKEN_SAVINGS_TOTAL,
+    TOKENS_EVALUATED, record_withheld_frames,
 };
 use futures_util::Stream;
 use serde::Serialize;
@@ -78,6 +78,7 @@ pub struct InterceptedStream<S> {
     /// must be reassembled here before parsing rather than parsed off each raw
     /// poll result directly.
     partial_frame: Vec<u8>,
+    upstream_ended: bool,
 }
 
 impl<S> InterceptedStream<S> {
@@ -128,6 +129,7 @@ impl<S> InterceptedStream<S> {
             logprobs_requested,
             any_frame_processed: false,
             partial_frame: Vec::new(),
+            upstream_ended: false,
         }
     }
 
@@ -204,50 +206,56 @@ where
                 }
             }
 
-            match Pin::new(&mut self.inner).poll_next(cx) {
+            let polled = if self.upstream_ended {
+                Poll::Ready(None)
+            } else {
+                Pin::new(&mut self.inner).poll_next(cx)
+            };
+            match polled {
                 Poll::Ready(Some(Ok(chunk))) => {
                     self.partial_frame.extend_from_slice(&chunk);
-                    // Loop back around: take_complete_frame will either find
-                    // a full frame now or we'll poll inner again.
                 }
-                Poll::Ready(Some(Err(e))) => return Poll::Ready(Some(Err(e))),
+                Poll::Ready(Some(Err(e))) => {
+                    DECISIONS_TOTAL.with_label_values(&["STREAM_ERROR"]).inc();
+                    self.finished = true;
+                    self.lookahead_buffer.clear();
+                    return Poll::Ready(Some(Err(e)));
+                }
                 Poll::Ready(None) => {
-                    // Upstream closed without a trailing blank line; flush
-                    // any leftover bytes as a final chunk rather than
-                    // silently dropping a trailing logprob or partial payload.
+                    self.upstream_ended = true;
+                    // A final valid JSON frame without a delimiter still carries
+                    // evidence. Invalid leftovers retain their pass-through behavior.
                     if !self.partial_frame.is_empty() {
                         let leftover = Bytes::from(std::mem::take(&mut self.partial_frame));
-                        self.lookahead_buffer.push_back(leftover);
+                        match self.as_mut().process_frame(leftover) {
+                            Some(item) => return Poll::Ready(Some(item)),
+                            None => continue,
+                        }
                     }
 
-                    if !self.finished {
-                        DECISIONS_TOTAL.with_label_values(&["ANSWER"]).inc();
+                    let label = if self.signal_degenerate {
+                        "DEGENERATE_SIGNAL"
+                    } else if self.evaluator.count() == 0 {
+                        if !self.any_frame_processed {
+                            "EMPTY_STREAM"
+                        } else if self.logprobs_requested {
+                            NO_LOGPROB_SIGNAL_TOTAL.inc();
+                            tracing::warn!("no logprobs received despite requesting them; confidence gating was inert");
+                            "NO_SIGNAL"
+                        } else {
+                            "UNGATED"
+                        }
+                    } else if self.evaluator.count() < self.evaluator.thresholds().min_tokens {
+                        "INSUFFICIENT_SIGNAL"
+                    } else {
+                        "ANSWER"
+                    };
+                    DECISIONS_TOTAL.with_label_values(&[label]).inc();
+                    // Missing evidence is not a zero-logprob observation, and
+                    // warmup-only or degenerate evidence is not a gate decision.
+                    if label == "ANSWER" {
                         CONFIDENCE_SCORE.observe(self.evaluator.current_confidence());
                         TOKENS_EVALUATED.observe(self.evaluator.count() as f64);
-
-                        // The stream completed, produced at least one parseable
-                        // frame, logprobs were actually requested, and yet the
-                        // evaluator never received a single one. Unlike the
-                        // degenerate-guard case (logprobs present but stuck near
-                        // zero), this is the field being absent from the wire
-                        // entirely — a provider/model that silently ignores the
-                        // logprobs request (e.g. xAI's grok-4.20+ line, verified
-                        // 2026-08-23) rather than rejecting it outright. Gating
-                        // was inert for the whole stream; the guard exists so
-                        // that fact is visible instead of masquerading as a
-                        // clean ANSWER.
-                        if self.logprobs_requested
-                            && self.any_frame_processed
-                            && self.evaluator.count() == 0
-                        {
-                            NO_LOGPROB_SIGNAL_TOTAL.inc();
-                            tracing::warn!(
-                                "no logprobs received for this stream despite requesting them; \
-                                 the upstream model/provider likely does not emit them (silently \
-                                 ignored, not rejected) — confidence gating was inert for the \
-                                 entire stream, see Known Limitations"
-                            );
-                        }
                     }
                     self.finished = true;
                     return if let Some(chunk) = self.lookahead_buffer.pop_front() {
@@ -274,16 +282,17 @@ where
     /// keep processing rather than treat this as a real `Pending`.
     /// Parses one SSE `data: {json}\n\n` frame for OpenAI-style
     /// `choices[0].logprobs.content[].logprob` values, feeding each into the
-    /// evaluator. Returns true if at least one logprob was found.
-    fn extract_sse_logprobs(text: &str, evaluator: &mut ConfidenceEvaluator) -> bool {
+    /// evaluator. Returns None for non-payload frames, Some(true) if logprobs were found.
+    fn extract_sse_logprobs(text: &str, evaluator: &mut ConfidenceEvaluator) -> Option<bool> {
         if !text.starts_with("data: ") || text.trim() == "data: [DONE]" {
-            return false;
+            return None;
         }
         let json_str = &text[6..];
         let Ok(value) = serde_json::from_str::<Value>(json_str) else {
-            return false;
+            return None;
         };
-        Self::feed_openai_logprobs(&value, evaluator)
+        value.as_object()?;
+        Some(Self::feed_openai_logprobs(&value, evaluator))
     }
 
     /// Parses one `data: {json}` frame from Gemini's native
@@ -294,13 +303,14 @@ where
     /// frame passes through ungated — the same forward-compatible stance as
     /// the Ollama transport. If Google enables them, gating activates with no
     /// further changes.
-    fn extract_gemini_logprobs(text: &str, evaluator: &mut ConfidenceEvaluator) -> bool {
+    fn extract_gemini_logprobs(text: &str, evaluator: &mut ConfidenceEvaluator) -> Option<bool> {
         if !text.starts_with("data: ") || text.trim() == "data: [DONE]" {
-            return false;
+            return None;
         }
         let Ok(value) = serde_json::from_str::<Value>(&text[6..]) else {
-            return false;
+            return None;
         };
+        value.as_object()?;
         let Some(chosen) = value
             .get("candidates")
             .and_then(|c| c.as_array())
@@ -309,7 +319,7 @@ where
             .and_then(|lr| lr.get("chosenCandidates"))
             .and_then(|cc| cc.as_array())
         else {
-            return false;
+            return Some(false);
         };
         let mut found = false;
         for cand in chosen {
@@ -318,7 +328,7 @@ where
                 found = true;
             }
         }
-        found
+        Some(found)
     }
 
     /// Parses one NDJSON line as emitted by Ollama's native endpoints. Ollama's
@@ -328,14 +338,15 @@ where
     /// frame passes through ungated. If a future Ollama build adds a
     /// `logprobs`/`content` field in the OpenAI shape, gating activates
     /// automatically with no further changes.
-    fn extract_ndjson_logprobs(text: &str, evaluator: &mut ConfidenceEvaluator) -> bool {
+    fn extract_ndjson_logprobs(text: &str, evaluator: &mut ConfidenceEvaluator) -> Option<bool> {
         let Ok(value) = serde_json::from_str::<Value>(text.trim()) else {
-            return false;
+            return None;
         };
+        value.as_object()?;
         // Accept either an OpenAI-shaped `choices[0].logprobs.content[]` (should
         // a compat build emit it) or a hypothetical top-level `logprobs.content`.
         if Self::feed_openai_logprobs(&value, evaluator) {
-            return true;
+            return Some(true);
         }
         if let Some(content) = value
             .get("logprobs")
@@ -349,9 +360,9 @@ where
                     found = true;
                 }
             }
-            return found;
+            return Some(found);
         }
-        false
+        Some(false)
     }
 
     /// Extracts `choices[0].logprobs.content[].logprob` (OpenAI shape) from a
@@ -382,13 +393,13 @@ where
     ) -> Option<Result<Bytes, axum::Error>> {
         let this = self.get_mut();
         let text = String::from_utf8_lossy(&chunk);
-        this.any_frame_processed = true;
-
-        let logprob_found = match this.protocol {
+        let payload = match this.protocol {
             Protocol::Sse => Self::extract_sse_logprobs(&text, &mut this.evaluator),
             Protocol::Ndjson => Self::extract_ndjson_logprobs(&text, &mut this.evaluator),
             Protocol::Gemini => Self::extract_gemini_logprobs(&text, &mut this.evaluator),
         };
+        this.any_frame_processed |= payload.is_some();
+        let logprob_found = payload.unwrap_or(false);
 
         // Degenerate-signal guard: check once per frame after extraction. If
         // the running mean is still ≈ 0 past the warmup window, this stream is
@@ -417,11 +428,11 @@ where
                 }
                 Decision::Abstain | Decision::Escalate => {
                     this.finished = true;
-                    // Every buffered-but-unsent frame is a token we generated
-                    // upstream but never forwarded — plus the current one. This
-                    // is the early-exit saving rag-gate exists to produce.
-                    let saved = this.lookahead_buffer.len() + 1;
-                    TOKEN_SAVINGS_TOTAL.inc_by(saved as f64);
+                    // Frames in the lookahead and the triggering frame have
+                    // already been received from the upstream. They may contain
+                    // zero, one, or many tokens. They are downstream withholding,
+                    // not evidence of avoided provider generation or billing.
+                    record_withheld_frames(this.lookahead_buffer.len() + 1);
                     this.lookahead_buffer.clear(); // Do not emit buffered tokens
 
                     let label = if decision == Decision::Abstain { "ABSTAIN" } else { "ESCALATE" };

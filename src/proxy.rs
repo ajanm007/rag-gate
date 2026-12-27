@@ -10,10 +10,10 @@ use reqwest::{Client, Method, Url, header};
 use tracing::error;
 use futures_util::StreamExt;
 
-use crate::config::ProxyConfig;
+use crate::config::{GatingThresholds, ProxyConfig};
 use crate::evaluator::ConfidenceEvaluator;
 use crate::interceptor::{InterceptedStream, Protocol};
-use crate::metrics::{PROXY_LATENCY_MS, REQUESTS_TOTAL};
+use crate::metrics::{DECISIONS_TOTAL, PROXY_LATENCY_MS, REQUESTS_TOTAL};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
@@ -287,8 +287,8 @@ async fn proxy_stream(
                                 "responseLogprobs".to_string(),
                                 serde_json::Value::Bool(true),
                             );
+                            logprobs_requested = true;
                         }
-                        logprobs_requested = true;
                     } else {
                         logprobs_requested = map
                             .get("generationConfig")
@@ -333,23 +333,46 @@ async fn proxy_stream(
     {
         Ok(res) => res,
         Err(e) => {
+            DECISIONS_TOTAL.with_label_values(&["UPSTREAM_ERROR"]).inc();
             error!("Upstream request failed: {}", e);
             return axum::http::StatusCode::BAD_GATEWAY.into_response();
         }
     };
-
-    // Preserve the upstream status so client-visible errors (401, 429, 400 …)
-    // aren't masked as a 200 stream of an error body.
-    let status = res.status();
 
     // Time from receiving the client request to getting the first response
     // header back from upstream. Includes the real network round-trip to
     // upstream, so it is NOT an isolated measurement of rag-gate's own overhead.
     PROXY_LATENCY_MS.observe(request_start.elapsed().as_secs_f64() * 1000.0);
 
+    forward_upstream_response(res, state.config.thresholds, protocol, logprobs_requested)
+}
+
+fn forward_upstream_response(
+    res: reqwest::Response,
+    thresholds: GatingThresholds,
+    protocol: Protocol,
+    logprobs_requested: bool,
+) -> Response {
+    // Preserve upstream status, including client-visible errors.
+    let status = res.status();
+
+    // An HTTP failure body is not a generation stream. Preserve it without
+    // gating or logging a misleading no-signal/ANSWER outcome.
+    if !status.is_success() {
+        DECISIONS_TOTAL.with_label_values(&["UPSTREAM_ERROR"]).inc();
+        let content_type = res.headers().get(header::CONTENT_TYPE).cloned();
+        let body = Body::from_stream(res.bytes_stream());
+        let mut response = Response::new(body);
+        *response.status_mut() = status;
+        if let Some(content_type) = content_type {
+            response.headers_mut().insert(header::CONTENT_TYPE, content_type);
+        }
+        return response;
+    }
+
     let byte_stream = res.bytes_stream().map(|r| r.map_err(axum::Error::new));
 
-    let evaluator = ConfidenceEvaluator::new(state.config.thresholds.clone());
+    let evaluator = ConfidenceEvaluator::new(thresholds);
     let intercepted = InterceptedStream::new_with_protocol_and_request(
         byte_stream,
         evaluator,
@@ -371,4 +394,30 @@ async fn proxy_stream(
         header::HeaderValue::from_static(content_type),
     );
     response
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn unsuccessful_http_response_is_not_a_gate_decision() {
+        let body = r#"{"error":{"message":"synthetic rate limit"}}"#;
+        let upstream = reqwest::Response::from(
+            axum::http::Response::builder()
+                .status(429)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(body.to_string())
+                .unwrap(),
+        );
+        let response = forward_upstream_response(upstream, GatingThresholds::default(), Protocol::Sse, true);
+        assert_eq!(response.status(), 429);
+        assert_eq!(response.headers()[header::CONTENT_TYPE], "application/json");
+        let bytes = axum::body::to_bytes(response.into_body(), 1024).await.unwrap();
+        assert_eq!(bytes.as_ref(), body.as_bytes());
+        assert_eq!(DECISIONS_TOTAL.with_label_values(&["UPSTREAM_ERROR"]).get(), 1.);
+        assert_eq!(DECISIONS_TOTAL.with_label_values(&["ANSWER"]).get(), 0.);
+        assert_eq!(DECISIONS_TOTAL.with_label_values(&["NO_SIGNAL"]).get(), 0.);
+    }
 }
