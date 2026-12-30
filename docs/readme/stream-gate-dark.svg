@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 392" width="680" height="392" role="img" aria-labelledby="title desc">
+  <title id="title">rag-gate published 0.3.0 mock stream replay</title>
+  <desc id="desc">With the same proxy defaults, the high-confidence mock returns ten content frames and DONE. The low-confidence mock returns just an ABSTAIN frame at four observed tokens, mean logprob minus 2.75 against the minus 1.2 threshold, with zero content frames delivered. This is a synthetic upstream test, not a model-quality or cost result.</desc>
+  <rect x="0.5" y="0.5" width="679" height="391" rx="12" fill="#151E24" stroke="#35474E"/>
+  <!-- Gate mark: two green stream traces stop or traverse an open gate. -->
+  <g transform="translate(23 22)" fill="none" stroke="#82E2C2" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M0 5h12m-12 8h29m-29 8h12"/>
+    <path d="M17 0v8m0 10v8"/>
+    <path d="m24 8 6 5-6 5"/>
+  </g>
+  <text x="65" y="43" font-family="Arial, Helvetica, sans-serif" font-size="23" font-weight="700" fill="#F4F7EB" >rag-gate</text>
+  <text x="656" y="31" font-family="ui-monospace, SFMono-Regular, Consolas, Liberation Mono, monospace" font-weight="600" font-size="12" fill="#B6C8C7" text-anchor="end" letter-spacing="1.0">VERIFIED LOCAL MOCK</text>
+  <text x="656" y="48" font-family="ui-monospace, SFMono-Regular, Consolas, Liberation Mono, monospace" font-weight="600" font-size="13" fill="#B4C4C2" text-anchor="end">crates.io v0.3.0</text>
+  <text x="24" y="85" font-family="Arial, Helvetica, sans-serif" font-size="31" font-weight="700" fill="#F4F7EB" >One proxy, two outcomes.</text>
+  <!-- High-confidence lane -->
+  <rect x="24" y="106" width="632" height="114" rx="8" fill="#1D2B31" stroke="#35474A"/>
+  <text x="41" y="131" font-family="ui-monospace, SFMono-Regular, Consolas, Liberation Mono, monospace" font-weight="600" font-size="13" fill="#B6C8C7" letter-spacing=".7">HIGH CONFIDENCE</text>
+  <text x="638" y="131" font-family="ui-monospace, SFMono-Regular, Consolas, Liberation Mono, monospace" font-weight="600" font-size="15" fill="#82E2C2" text-anchor="end">PASS</text>
+  <g fill="#244A43" stroke="#4D8977">
+    <rect x="42" y="153" width="16" height="23" rx="3"/>
+    <rect x="64" y="153" width="16" height="23" rx="3"/>
+    <rect x="86" y="153" width="16" height="23" rx="3"/>
+    <rect x="108" y="153" width="16" height="23" rx="3"/>
+    <rect x="130" y="153" width="16" height="23" rx="3"/>
+    <rect x="152" y="153" width="16" height="23" rx="3"/>
+    <rect x="174" y="153" width="16" height="23" rx="3"/>
+    <rect x="196" y="153" width="16" height="23" rx="3"/>
+    <rect x="218" y="153" width="16" height="23" rx="3"/>
+    <rect x="240" y="153" width="16" height="23" rx="3"/>
+  </g>
+  <path d="M264 164h66" fill="none" stroke="#82E2C2" stroke-width="2.5" stroke-linecap="round"/>
+  <path d="m323 158 7 6-7 6" fill="none" stroke="#82E2C2" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M291 144v13m0 15v12M301 144v13m0 15v12" stroke="#82E2C2" stroke-width="3" stroke-linecap="round"/>
+  <text x="42" y="198" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="400" fill="#B6C8C7" >10 observed logprobs</text>
+  <text x="350" y="166" font-family="Arial, Helvetica, sans-serif" font-size="23" font-weight="700" fill="#F4F7EB" >10 content frames</text>
+  <text x="350" y="193" font-family="ui-monospace, SFMono-Regular, Consolas, Liberation Mono, monospace" font-weight="600" font-size="16" fill="#82E2C2" >+ data: [DONE]</text>
+  <!-- Low-confidence lane -->
+  <rect x="24" y="232" width="632" height="114" rx="8" fill="#1D2B31" stroke="#35474A"/>
+  <text x="41" y="257" font-family="ui-monospace, SFMono-Regular, Consolas, Liberation Mono, monospace" font-weight="600" font-size="13" fill="#B6C8C7" letter-spacing=".7">LOW CONFIDENCE</text>
+  <text x="638" y="257" font-family="ui-monospace, SFMono-Regular, Consolas, Liberation Mono, monospace" font-weight="600" font-size="15" fill="#FFBF77" text-anchor="end">ABSTAIN</text>
+  <g fill="#593F2A" stroke="#9C7950">
+    <rect x="42" y="276" width="49" height="25" rx="4"/>
+    <rect x="99" y="276" width="49" height="25" rx="4"/>
+    <rect x="156" y="276" width="49" height="25" rx="4"/>
+    <rect x="213" y="276" width="49" height="25" rx="4"/>
+  </g>
+  <text x="66.5" y="293" font-family="ui-monospace, SFMono-Regular, Consolas, Liberation Mono, monospace" font-weight="600" font-size="14" fill="#FFBF77" text-anchor="middle">−2.0</text>
+  <text x="123.5" y="293" font-family="ui-monospace, SFMono-Regular, Consolas, Liberation Mono, monospace" font-weight="600" font-size="14" fill="#FFBF77" text-anchor="middle">−2.5</text>
+  <text x="180.5" y="293" font-family="ui-monospace, SFMono-Regular, Consolas, Liberation Mono, monospace" font-weight="600" font-size="14" fill="#FFBF77" text-anchor="middle">−3.0</text>
+  <text x="237.5" y="293" font-family="ui-monospace, SFMono-Regular, Consolas, Liberation Mono, monospace" font-weight="600" font-size="14" fill="#FFBF77" text-anchor="middle">−3.5</text>
+  <path d="M265 288h23" stroke="#FFBF77" stroke-width="2.5" fill="none" stroke-linecap="round"/>
+  <path d="M291 268v39M301 268v39" stroke="#FFBF77" stroke-width="3" stroke-linecap="round"/>
+  <path d="M307 288h22" stroke="#51636A" stroke-width="2" stroke-dasharray="4 5" fill="none" stroke-linecap="round"/>
+  <text x="42" y="323" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="600" fill="#FFBF77" >At token 4: −2.75 &lt; −1.2</text>
+  <text x="350" y="291" font-family="Arial, Helvetica, sans-serif" font-size="23" font-weight="700" fill="#F4F7EB" >1 decision frame</text>
+  <text x="350" y="318" font-family="ui-monospace, SFMono-Regular, Consolas, Liberation Mono, monospace" font-weight="600" font-size="16" fill="#FFBF77" >0 content frames</text>
+  <circle cx="30" cy="369" r="4" fill="#82E2C2"/>
+  <text x="42" y="374" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="400" fill="#B6C8C7" >Synthetic logprobs · no provider call · recorded wire outcomes</text>
+</svg>

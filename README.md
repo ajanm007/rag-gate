@@ -1,24 +1,28 @@
 # rag-gate
 
-**Put a confidence gate between your app and a streaming LLM.**
+[![Published crate](https://img.shields.io/crates/v/rag-gate?color=007B68)](https://crates.io/crates/rag-gate)
+[![CI](https://github.com/ajanm007/rag-gate/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/ajanm007/rag-gate/actions/workflows/ci.yml)
 
-rag-gate is a lightweight Rust proxy that watches the token logprobs an upstream model returns during generation. When their running mean crosses a configured threshold, the proxy can cut the stream and emit an `ESCALATE` or `ABSTAIN` decision. Your client decides what to do next.
+**A confidence gate for streaming LLM responses.**
 
-```text
-your app ──► rag-gate ──► streaming LLM
-               │
-               ├── ANSWER    → keep forwarding
-               ├── ESCALATE  → cut; client can retry or reroute
-               └── ABSTAIN   → cut; client can suppress the answer
+A lightweight Rust proxy that reads token logprobs as the model generates. Continue confident streams or cut them with an `ESCALATE` / `ABSTAIN` decision. No second model call, judge model or retrieval-score threshold.
+
+[Keyless quickstart](#try-it-without-an-api-key) · [Calibrate](#calibrate-on-your-workload) · [Evidence](#evidence-where-the-signal-works-and-where-it-doesnt) · [Metrics](#observability-repository-source)
+
+```bash
+cargo install rag-gate --version 0.3.0 --locked
 ```
 
-- **No second model call** for the gate itself. It uses the upstream logprobs, not a judge model or retrieval score.
-- **Small processing overhead** in historical loopback benchmarks: p50 ~0.2–0.4 ms added latency across 200 short mock responses ([details](#performance)).
-- **Calibrate before deployment.** Historical short-answer QA experiments found useful ranking signal, but thresholds drift with model, temperature and answer format. Logprob is not the probability that an answer is correct.
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/readme/stream-gate-dark.svg">
+    <img src="docs/readme/stream-gate-light.svg" width="680" alt="Measured local mock demo, published rag-gate 0.3.0: the high-confidence stream passes ten content frames and data DONE; the low-confidence stream emits one ABSTAIN decision frame at four observed tokens, mean logprob minus 2.75 against the minus 1.2 threshold, and zero content frames.">
+  </picture>
+</p>
 
-A cut can suppress buffered response frames; it cannot recall tokens already delivered or guarantee provider-side generation stopped or billing decreased. Missing or degenerate logprobs cause passthrough, not proof that an answer is safe.
+*Actual wire outcomes from the [local keyless demo](#try-it-without-an-api-key). Synthetic upstream, no provider calls.*
 
-[Crates.io](https://crates.io/crates/rag-gate) · [Research and raw benchmark artifacts](benchmarks/) · [Signal decision protocol](benchmarks/signal_decision.md)
+**~0.2–0.4 ms added p50** in historical loopback benchmarks across 200 short mock responses ([performance](#performance)). A cut can suppress buffered frames, not text already delivered; it does not guarantee reduced provider billing. Missing or degenerate logprobs cause passthrough; logprob is not probability of factual correctness. Calibrate on your own workload before deployment.
 
 ## Try it without an API key
 
